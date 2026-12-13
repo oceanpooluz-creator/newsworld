@@ -63,11 +63,11 @@ def fetch_world_news() -> str:
             entries = feed.entries[:NEWS_PER_SOURCE]
             if not entries:
                 continue
-            lines.append(f"\n📰 *{source_name}*")
+            lines.append(f"\n📰 {source_name}")
             for entry in entries:
                 title = entry.get("title", "Sarlavha yo'q")
                 link = entry.get("link", "")
-                lines.append(f"• [{title}]({link})")
+                lines.append(f"• {title}\n  {link}")
         except Exception as e:
             logger.warning(f"{source_name} dan yangilik olishda xatolik: {e}")
 
@@ -93,9 +93,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def news(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text("Yangiliklar izlanmoqda... ⏳")
     text = fetch_world_news()
-    await update.message.reply_text(
-        text, parse_mode="Markdown", disable_web_page_preview=True
-    )
+    await update.message.reply_text(text, disable_web_page_preview=True)
 
 
 async def subscribe(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -123,7 +121,6 @@ async def send_scheduled_news(context: ContextTypes.DEFAULT_TYPE) -> None:
             await context.bot.send_message(
                 chat_id=chat_id,
                 text=text,
-                parse_mode="Markdown",
                 disable_web_page_preview=True,
             )
         except Exception as e:
