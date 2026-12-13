@@ -58,6 +58,31 @@ def _clean_text(raw: str) -> str:
         text = text[:SUMMARY_MAX_CHARS].rsplit(" ", 1)[0] + "..."
     return text
 
+
+def _escape_html(text: str) -> str:
+    """Telegram HTML parse_mode uchun maxsus belgilarni ekranlaydi."""
+    return html.escape(text, quote=False)
+
+
+def _extract_image(entry) -> str | None:
+    """RSS elementidan rasm havolasini topishga harakat qiladi."""
+    media = entry.get("media_content") or entry.get("media_thumbnail")
+    if media and isinstance(media, list):
+        url = media[0].get("url")
+        if url:
+            return url
+
+    for enc in entry.get("links", []):
+        if enc.get("rel") == "enclosure" and str(enc.get("type", "")).startswith("image"):
+            if enc.get("href"):
+                return enc["href"]
+
+    for enc in entry.get("enclosures", []):
+        if str(enc.get("type", "")).startswith("image") and enc.get("href"):
+            return enc["href"]
+
+    return None
+
 NEWS_PER_SOURCE = 3  # har bir manbadan nechta yangilik olish
 SUBSCRIBE_INTERVAL_SECONDS = 3600  # 1 soat
 
@@ -70,32 +95,63 @@ subscribed_chats: set[int] = set()
 # YORDAMCHI FUNKSIYALAR
 # ---------------------------------------------------------------------------
 
-def fetch_world_news() -> str:
-    """Barcha RSS manbalardan yangiliklarni yig'ib, bitta matn qilib qaytaradi."""
-    lines = []
+def fetch_world_news_items() -> list[dict]:
+    """Barcha RSS manbalardan yangiliklarni ro'yxat (dict) ko'rinishida qaytaradi."""
+    items = []
     for source_name, url in RSS_FEEDS.items():
         try:
             feed = feedparser.parse(url)
             entries = feed.entries[:NEWS_PER_SOURCE]
-            if not entries:
-                continue
-            lines.append(f"\n📰 {source_name}")
             for entry in entries:
                 title = _clean_text(entry.get("title", "Sarlavha yo'q"))
                 summary = _clean_text(
                     entry.get("summary", "") or entry.get("description", "")
                 )
-                if summary:
-                    lines.append(f"• {title}\n  {summary}")
-                else:
-                    lines.append(f"• {title}")
+                image = _extract_image(entry)
+                items.append(
+                    {
+                        "source": source_name,
+                        "title": title,
+                        "summary": summary,
+                        "image": image,
+                    }
+                )
         except Exception as e:
             logger.warning(f"{source_name} dan yangilik olishda xatolik: {e}")
 
-    if not lines:
-        return "Hozircha yangiliklarni olib bo'lmadi. Birozdan so'ng qayta urinib ko'ring."
+    return items
 
-    return "\n".join(lines)
+
+async def send_news_items(bot, chat_id: int, items: list[dict]) -> None:
+    """Har bir yangilikni alohida xabar qilib, imkon bo'lsa rasm bilan yuboradi."""
+    for item in items:
+        title = _escape_html(item["title"])
+        summary = _escape_html(item["summary"]) if item["summary"] else ""
+        source = _escape_html(item["source"])
+
+        caption = f"📰 <b>{source}</b>\n\n<b>{title}</b>"
+        if summary:
+            caption += f"\n\n{summary}"
+
+        image = item.get("image")
+        if image:
+            try:
+                await bot.send_photo(
+                    chat_id=chat_id,
+                    photo=image,
+                    caption=caption[:1024],  # Telegram caption cheklovi
+                    parse_mode="HTML",
+                )
+                continue
+            except Exception as e:
+                logger.warning(f"Rasm yuborishda xatolik, matn sifatida yuborilmoqda: {e}")
+
+        await bot.send_message(
+            chat_id=chat_id,
+            text=caption,
+            parse_mode="HTML",
+            disable_web_page_preview=True,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -113,8 +169,13 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def news(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text("Yangiliklar izlanmoqda... ⏳")
-    text = fetch_world_news()
-    await update.message.reply_text(text, disable_web_page_preview=True)
+    items = fetch_world_news_items()
+    if not items:
+        await update.message.reply_text(
+            "Hozircha yangiliklarni olib bo'lmadi. Birozdan so'ng qayta urinib ko'ring."
+        )
+        return
+    await send_news_items(context.bot, update.effective_chat.id, items)
 
 
 async def subscribe(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -136,14 +197,12 @@ async def send_scheduled_news(context: ContextTypes.DEFAULT_TYPE) -> None:
     """JobQueue tomonidan davriy chaqiriladigan funksiya."""
     if not subscribed_chats:
         return
-    text = fetch_world_news()
+    items = fetch_world_news_items()
+    if not items:
+        return
     for chat_id in list(subscribed_chats):
         try:
-            await context.bot.send_message(
-                chat_id=chat_id,
-                text=text,
-                disable_web_page_preview=True,
-            )
+            await send_news_items(context.bot, chat_id, items)
         except Exception as e:
             logger.warning(f"{chat_id} ga yuborishda xatolik: {e}")
 
