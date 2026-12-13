@@ -13,8 +13,10 @@ Buyruqlar:
     /unsubscribe - avtomatik yuborishni o'chirish
 """
 
+import html
 import logging
 import os
+import re
 import feedparser
 from telegram import Update
 from telegram.ext import (
@@ -35,12 +37,26 @@ logger = logging.getLogger(__name__)
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "SIZNING_BOT_TOKENINGIZ_BU_YERGA")
 
-# Dunyo yangiliklari uchun ishonchli RSS manbalar
+# O'zbek tilidagi ishonchli yangilik manbalari (dunyo bo'limi ham bor)
 RSS_FEEDS = {
-    "BBC World": "http://feeds.bbci.co.uk/news/world/rss.xml",
-    "Reuters World": "https://www.reutersagency.com/feed/?best-topics=world&post_type=best",
-    "Al Jazeera": "https://www.aljazeera.com/xml/rss/all.xml",
+    "Kun.uz": "https://kun.uz/news/rss",
+    "Gazeta.uz": "https://www.gazeta.uz/uz/rss/",
+    "UzA": "https://uza.uz/uz/rss",
 }
+
+SUMMARY_MAX_CHARS = 280  # har bir yangilik matnining maksimal uzunligi
+
+
+def _clean_text(raw: str) -> str:
+    """HTML teglarini va ortiqcha bo'shliqlarni olib tashlab, oddiy matn qaytaradi."""
+    if not raw:
+        return ""
+    text = html.unescape(raw)
+    text = re.sub(r"<[^>]+>", " ", text)  # HTML teglarini olib tashlash
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > SUMMARY_MAX_CHARS:
+        text = text[:SUMMARY_MAX_CHARS].rsplit(" ", 1)[0] + "..."
+    return text
 
 NEWS_PER_SOURCE = 3  # har bir manbadan nechta yangilik olish
 SUBSCRIBE_INTERVAL_SECONDS = 3600  # 1 soat
@@ -65,9 +81,14 @@ def fetch_world_news() -> str:
                 continue
             lines.append(f"\n📰 {source_name}")
             for entry in entries:
-                title = entry.get("title", "Sarlavha yo'q")
-                link = entry.get("link", "")
-                lines.append(f"• {title}\n  {link}")
+                title = _clean_text(entry.get("title", "Sarlavha yo'q"))
+                summary = _clean_text(
+                    entry.get("summary", "") or entry.get("description", "")
+                )
+                if summary:
+                    lines.append(f"• {title}\n  {summary}")
+                else:
+                    lines.append(f"• {title}")
         except Exception as e:
             logger.warning(f"{source_name} dan yangilik olishda xatolik: {e}")
 
